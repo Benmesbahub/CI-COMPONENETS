@@ -1,0 +1,128 @@
+name: Docker build & publish
+description: Build a Docker image with Buildx and publish it to a container registry (GHCR by default).
+
+inputs:
+  image:
+    description: Image name without registry, e.g. "my-org/my-app". Lowercased automatically.
+    required: true
+  registry:
+    description: Registry host (ghcr.io, docker.io, <account>.dkr.ecr.<region>.amazonaws.com, ...).
+    required: false
+    default: ghcr.io
+  username:
+    description: Registry username. For GHCR use github.actor.
+    required: true
+  password:
+    description: Registry password or token. For GHCR use secrets.GITHUB_TOKEN.
+    required: true
+  context:
+    description: Build context path.
+    required: false
+    default: .
+  dockerfile:
+    description: Path to the Dockerfile, relative to the repository root.
+    required: false
+    default: Dockerfile
+  target:
+    description: Multi-stage build target (optional).
+    required: false
+    default: ""
+  platforms:
+    description: Comma-separated target platforms.
+    required: false
+    default: linux/amd64
+  build-args:
+    description: Newline-separated build args (KEY=value).
+    required: false
+    default: ""
+  push:
+    description: Push the image. Set to "false" to only build (e.g. on pull requests).
+    required: false
+    default: "true"
+  tags:
+    description: Extra docker/metadata-action tag rules, one per line. Appended to the defaults.
+    required: false
+    default: ""
+
+outputs:
+  image:
+    description: Full image reference without tag (registry/image).
+    value: ${{ steps.name.outputs.ref }}
+  tags:
+    description: Tags that were built.
+    value: ${{ steps.meta.outputs.tags }}
+  digest:
+    description: Image digest (empty when push is false).
+    value: ${{ steps.build.outputs.digest }}
+
+runs:
+  using: composite
+  steps:
+    - name: Normalize image name
+      id: name
+      shell: bash
+      env:
+        REGISTRY: ${{ inputs.registry }}
+        IMAGE: ${{ inputs.image }}
+      run: echo "ref=${REGISTRY}/${IMAGE,,}" >> "$GITHUB_OUTPUT"
+
+    - name: Set up QEMU
+      if: contains(inputs.platforms, ',')
+      uses: docker/setup-qemu-action@v3
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Log in to ${{ inputs.registry }}
+      if: inputs.push == 'true'
+      uses: docker/login-action@v3
+      with:
+        registry: ${{ inputs.registry }}
+        username: ${{ inputs.username }}
+        password: ${{ inputs.password }}
+
+    - name: Docker metadata (tags & labels)
+      id: meta
+      uses: docker/metadata-action@v5
+      with:
+        images: ${{ steps.name.outputs.ref }}
+        tags: |
+          type=ref,event=branch
+          type=ref,event=pr
+          type=semver,pattern={{version}}
+          type=semver,pattern={{major}}.{{minor}}
+          type=sha,format=short
+          type=raw,value=latest,enable={{is_default_branch}}
+          ${{ inputs.tags }}
+
+    - name: Build and push
+      id: build
+      uses: docker/build-push-action@v6
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.dockerfile }}
+        target: ${{ inputs.target }}
+        platforms: ${{ inputs.platforms }}
+        build-args: ${{ inputs.build-args }}
+        push: ${{ inputs.push == 'true' }}
+        tags: ${{ steps.meta.outputs.tags }}
+        labels: ${{ steps.meta.outputs.labels }}
+        cache-from: type=gha,scope=${{ steps.name.outputs.ref }}
+        cache-to: type=gha,mode=max,scope=${{ steps.name.outputs.ref }}
+
+    - name: Summary
+      shell: bash
+      env:
+        TAGS: ${{ steps.meta.outputs.tags }}
+        DIGEST: ${{ steps.build.outputs.digest }}
+        PUSHED: ${{ inputs.push }}
+      run: |
+        {
+          echo "### Docker image"
+          echo "Pushed: \`${PUSHED}\`"
+          echo
+          echo '```'
+          echo "${TAGS}"
+          echo '```'
+          [ -n "${DIGEST}" ] && echo "Digest: \`${DIGEST}\`"
+        } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,90 @@
+name: Node CI (reusable)
+
+# Usage from another repository:
+#   jobs:
+#     ci:
+#       uses: Benmesbahub/ci-components/.github/workflows/node-ci.yml@v1
+#       with:
+#         node-version: "22"
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        description: Node.js version. Ignored when node-version-file is set.
+        type: string
+        default: "22"
+      node-version-file:
+        description: File to read the Node.js version from, relative to working-directory.
+        type: string
+        default: ""
+      working-directory:
+        description: Directory containing package.json.
+        type: string
+        default: .
+      lint:
+        description: Run "npm run lint" (skipped when the script is missing).
+        type: boolean
+        default: true
+      test:
+        description: Run "npm test" (skipped when the script is missing).
+        type: boolean
+        default: true
+      build:
+        description: Run "npm run build" (skipped when the script is missing).
+        type: boolean
+        default: true
+      upload-artifact:
+        description: Path (relative to working-directory) to upload as the "build" artifact after building, e.g. "dist". Empty to skip.
+        type: string
+        default: ""
+      runs-on:
+        description: Runner label.
+        type: string
+        default: ubuntu-latest
+    outputs:
+      node-version:
+        description: Installed Node.js version.
+        value: ${{ jobs.ci.outputs.node-version }}
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ${{ inputs.runs-on }}
+    outputs:
+      node-version: ${{ steps.setup.outputs.node-version }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js and install
+        id: setup
+        uses: Benmesbahub/ci-components/node-setup@v1
+        with:
+          node-version: ${{ inputs.node-version }}
+          node-version-file: ${{ inputs.node-version-file }}
+          working-directory: ${{ inputs.working-directory }}
+
+      - name: Lint
+        if: inputs.lint
+        run: npm run lint --if-present
+
+      - name: Test
+        if: inputs.test
+        run: npm run test --if-present
+
+      - name: Build
+        if: inputs.build
+        run: npm run build --if-present
+
+      - name: Upload build artifact
+        if: inputs.upload-artifact != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: build
+          path: ${{ inputs.working-directory }}/${{ inputs.upload-artifact }}
+          if-no-files-found: error

@@ -1,0 +1,102 @@
+name: Docker publish (reusable)
+
+# Usage from another repository (the caller must grant packages: write for GHCR):
+#   jobs:
+#     docker:
+#       permissions:
+#         contents: read
+#         packages: write
+#       uses: Benmesbahub/ci-components/.github/workflows/docker-publish.yml@v1
+#       with:
+#         dockerfile: docker/Dockerfile
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Image name without registry. Defaults to the caller's owner/repo.
+        type: string
+        default: ""
+      registry:
+        description: Registry host.
+        type: string
+        default: ghcr.io
+      context:
+        description: Build context path.
+        type: string
+        default: .
+      dockerfile:
+        description: Dockerfile path.
+        type: string
+        default: Dockerfile
+      target:
+        description: Multi-stage build target.
+        type: string
+        default: ""
+      platforms:
+        description: Comma-separated target platforms.
+        type: string
+        default: linux/amd64
+      build-args:
+        description: Newline-separated build args (KEY=value).
+        type: string
+        default: ""
+      tags:
+        description: Extra docker/metadata-action tag rules, one per line.
+        type: string
+        default: ""
+      push:
+        description: '"auto" (push except on pull requests), "true" or "false".'
+        type: string
+        default: auto
+      runs-on:
+        description: Runner label.
+        type: string
+        default: ubuntu-latest
+    secrets:
+      REGISTRY_USERNAME:
+        description: Registry username. Defaults to github.actor (fine for GHCR).
+        required: false
+      REGISTRY_PASSWORD:
+        description: Registry password or token. Defaults to the caller's GITHUB_TOKEN (fine for GHCR).
+        required: false
+    outputs:
+      image:
+        description: Full image reference without tag.
+        value: ${{ jobs.docker.outputs.image }}
+      tags:
+        description: Tags that were built.
+        value: ${{ jobs.docker.outputs.tags }}
+      digest:
+        description: Image digest (empty when not pushed).
+        value: ${{ jobs.docker.outputs.digest }}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  docker:
+    runs-on: ${{ inputs.runs-on }}
+    outputs:
+      image: ${{ steps.build.outputs.image }}
+      tags: ${{ steps.build.outputs.tags }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build & publish
+        id: build
+        uses: Benmesbahub/ci-components/docker-build-publish@v1
+        with:
+          image: ${{ inputs.image || github.repository }}
+          registry: ${{ inputs.registry }}
+          username: ${{ secrets.REGISTRY_USERNAME || github.actor }}
+          password: ${{ secrets.REGISTRY_PASSWORD || github.token }}
+          context: ${{ inputs.context }}
+          dockerfile: ${{ inputs.dockerfile }}
+          target: ${{ inputs.target }}
+          platforms: ${{ inputs.platforms }}
+          build-args: ${{ inputs.build-args }}
+          tags: ${{ inputs.tags }}
+          push: ${{ (inputs.push == 'auto' && github.event_name != 'pull_request') || inputs.push == 'true' }}

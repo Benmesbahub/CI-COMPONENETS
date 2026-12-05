@@ -1,0 +1,61 @@
+name: Self-test
+
+# Exercises the actions from this checkout (./<action>) against fixtures,
+# so changes are verified before they are tagged and consumed by other repos.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  node-setup:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: ["20", "22"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run node-setup
+        id: setup
+        uses: ./node-setup
+        with:
+          node-version: ${{ matrix.node-version }}
+          working-directory: tests/fixtures/node-app
+
+      - name: Assert
+        working-directory: tests/fixtures/node-app
+        env:
+          INSTALLED: ${{ steps.setup.outputs.node-version }}
+          WANTED: ${{ matrix.node-version }}
+        run: |
+          case "$INSTALLED" in v"$WANTED".*) ;; *) echo "::error::expected Node $WANTED, got $INSTALLED"; exit 1 ;; esac
+          npm test
+
+  docker-build-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build only (no push)
+        id: build
+        uses: ./docker-build-publish
+        with:
+          image: ${{ github.repository_owner }}/ci-components-selftest
+          username: unused
+          password: unused
+          context: tests/fixtures/node-app
+          dockerfile: tests/fixtures/node-app/Dockerfile
+          push: "false"
+
+      - name: Assert
+        env:
+          TAGS: ${{ steps.build.outputs.tags }}
+        run: |
+          echo "$TAGS"
+          test -n "$TAGS"
